@@ -134,7 +134,14 @@ project_files:
   关联: R-01
   依赖: 无
   验证方式: <单测/接口测试/命令，写明断言什么。lint/build 只能兜底>
-  验收标准: <可判定的完成条件>
+  验收标准:
+    - [A-01] <可判定的完成条件 1>
+    - [A-02] <可判定的完成条件 2>
+  验收锚点:
+    A-01: <文件:L起始-结束 | ⚠️ MISSING | N/A(原因)>
+    A-02: <...>
+  <!-- 纪律：每项验收标准必须有对应锚点；勾[x]时锚点不得有MISSING；
+       converge_check.py 会机械校验此字段（铁律 11） -->
 
 ## 2. <分组名，如 核心逻辑>
 
@@ -146,7 +153,10 @@ project_files:
             例：跑一次对账批处理，app.log 须出现「批处理开始, runId=…」与
             「批处理结束, …处理=N, 失败=M, 耗时=Xms」；对应 plan 关键日志点清单第 n 行。
             不涉及则写「不适用（纯计算无副作用）」——留空 = 确认③不放行>
-  验收标准: <...>
+  验收标准:
+    - [A-01] <...>
+  验收锚点:
+    A-01: <文件:L起始-结束>
 
 ## 3. 验证收尾
 
@@ -328,6 +338,8 @@ project_files:
 - [ ] **发版落账批处理完成**（M4 步3）：MILESTONE 各 spec 翻**终态「已发布」**（禁停"已合并"）、
       状态头/汇总进度/version.md/CHANGELOG 全部写齐
 - [ ] **四步核验绿**（M4 步4）：逐条 grep 落账回验 ✓ + 里程碑审计复跑全绿 ✓ + 工作树干净已 commit ✓
+- [ ] **converge 对账通过**（铁律 11）：本版每个 spec 的 `converge_check.py full` 退出码 0，
+      且报告时间 ≥ 最后一次代码提交时间；completion.md 头部有 converge 报告行
 - [ ] git tag -a vX.Y.Z 打在**落账后的 tip** 上（message 含 spec 清单）
 - [ ] 合并 main（口令确认后）：`git diff vX.Y.Z main -- releases/…/ version.md` **为空**（非空=账滞后事故）
 - [ ] push（口令）+ 远端复核（ls-remote 对齐 + 远端 MILESTONE 抽看终态）
@@ -442,6 +454,8 @@ CI: <工作流文件与触发条件 或「无」>
 ```markdown
 # 完成清单: <功能名>（spec v<X.Y.Z>）
 > 生成: <YYYY-MM-DD> | 收尾自动生成，经用户核对后生效
+> converge: Converged @ <YYYY-MM-DD HH:MM> | 轮次: <N> | 缺口累计: <M>
+<!-- ★ 铁律 11：无此行或 converge 非 Converged → completion.md 不合格，合并条件不满足 -->
 
 ## ✅ 已完成（<n>/<总数>）
 | 任务 | 验证证据（摘要） | commit |

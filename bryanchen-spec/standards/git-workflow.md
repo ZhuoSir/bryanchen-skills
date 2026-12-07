@@ -71,6 +71,8 @@ main ●──────────────────────●─
    - [ ] **日志点清单落地**：plan 的「关键日志点清单」逐项有对应日志代码，或写明豁免理由；
      异步/批处理/外部调用任务的「日志断言」有**真实日志输出**为证（只写「已打日志」不算）
      ——细则 standards/logging.md §七
+   - [ ] **converge 对账通过**（铁律 11）：`converge_check.py full specs/<目录>` 退出码 0，
+     completion.md 头部有 converge 报告行；无 converge 报告 = 合并条件不满足
 6. **spec 分支合并后**：删除 feature 分支（`git branch -d` + 远端 `--delete`）。
    **收尾三步硬动作（缺一视为合并未完成，事故原型：HEAD 滞留施工分支导致下一个 spec 文档被 hostage）**：
    a) `git checkout <版本分支>`——HEAD 归位账房  b) 删施工分支  c) 回执三行（合并✓/删除✓/HEAD=@版本分支）。
