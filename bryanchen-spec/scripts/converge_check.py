@@ -4,7 +4,8 @@
 用法:
   python3 converge_check.py full  specs/<目录>          # 全量对账（收尾前强制）
   python3 converge_check.py task  specs/<目录> T-13     # 单任务快检
-  python3 converge_check.py full  specs/<目录> --json   # JSON 输出（供 agent 消费）
+  python3 converge_check.py full  specs/<目录> --json   # JSON 输出（供 agent 消费，不改写 tasks.md）
+  python3 converge_check.py full  specs/<目录> --max-rounds 3  # 缺口轮次上限（默认 3，超限 BLOCKED）
 
 退出码: 0 = Converged | 1 = Tasks appended（有缺口）| 2 = BLOCKED / 输入错误
 
@@ -34,13 +35,13 @@ TASK_RE = re.compile(
     r'^- \[([ xX])\] (T-\d+)\s+(.+?)$', re.M
 )
 FIELD_RE = re.compile(
-    r'^  (关联|依赖|验证方式|日志断言|验收标准|验收锚点):\s*(.*)$', re.M
+    r'^  (关联|依赖|验证方式|日志断言|验收标准|验收锚点):[ \t]*(.*)$', re.M
 )
 ANCHOR_LINE_RE = re.compile(
-    r'^    (A-\d+):\s*(.+)$', re.M
+    r'^[ \t]*(A-\d+):[ \t]*(.+)$', re.M
 )
 ACCEPTANCE_ITEM_RE = re.compile(
-    r'^    - \[(A-\d+)\]\s+(.+)$', re.M
+    r'^[ \t]*- \[(A-\d+)\][ \t]*(.+)$', re.M
 )
 
 
@@ -67,11 +68,13 @@ def parse_tasks(tasks_text: str) -> list[dict]:
             if key in ('验收标准', '验收锚点'):
                 # 找从当前位置到下一个同级字段或新任务之间的内容
                 start = fm.end()
-                end_match = re.search(r'\n  (?:关联|依赖|验证方式|日志断言|验收标准|验收锚点):|\n- \[[ xX]\] T-', block[start:])
-                if end_match:
-                    val = block[start:start + end_match.start()].strip()
+                inline = fm.group(2).strip()
+                if inline:
+                    # 行内写法的值优先，否则 \s* 曾吞行导致取值错位
+                    val = inline
                 else:
-                    val = block[start:].strip()
+                    end_match = re.search(r'\n  (?:关联|依赖|验证方式|日志断言|验收标准|验收锚点):|\n- \[[ xX]\] T-', block[start:])
+                    val = (block[start:start + end_match.start()] if end_match else block[start:]).strip('\n')
             fields[key] = val
 
         # 解析验收锚点
@@ -122,7 +125,7 @@ def check_l1(tasks: list[dict]) -> list[dict]:
         if t['checked']:
             for aid, aval in t['anchors'].items():
                 if 'MISSING' in aval.upper():
-                    issues.append({'task': t['id'], 'type': 'checked_with_missing', 'msg': f'{aid} 已勾选但锚点仍为 MISSING'})
+                    issues.append({'task': t['id'], 'type': 'checked_with_missing', 'anchor': aid, 'msg': f'{aid} 已勾选但锚点仍为 MISSING'})
     return issues
 
 
@@ -265,31 +268,110 @@ def check_l4(tasks: list[dict], spec_dir: Path) -> list[dict]:
 # ─── 缺口追加 ───────────────────────────────────────────────────
 
 GAP_SECTION_HEADER = '## 对账缺口（converge）'
+GAP_TYPE_LABEL = {
+    'missing_acceptance': '补验收标准',
+    'missing_anchors': '补验收锚点字段',
+    'anchor_missing_for_item': '补缺失的锚点',
+    'anchor_blank': '填实锚点值',
+    'checked_with_missing': '补实现（已勾选但 MISSING）',
+    'anchor_missing': '补实现（MISSING）',
+    'anchor_unparseable': '修正锚点写法',
+    'anchor_file_not_found': '补文件或修正路径',
+    'anchor_range_invalid': '修正行范围',
+    'anchor_empty_range': '修改锚点到真实实现',
+    'r_not_covered': '补任务覆盖需求',
+    'no_acceptance_items': '补验收项',
+    'checked_no_commit': '补 commit 或取消勾选',
+}
+ROUND_RE = re.compile(r'^### round (\d+)', re.M)
+META_RE = re.compile(r'<!-- converge: round=(\d+) cumulative=(\d+) -->')
+GAP_SIG_RE = re.compile(
+    r'^  来源: converge r\d+ \| 关联: (\S+) \| 锚点: (\S+) \| 类型: (\w+)(?: \| 备注: (.*))?$', re.M
+)
 
 
-def append_gaps(tasks_path: Path, gaps: list[dict], round_num: int) -> None:
-    """将缺口追加到 tasks.md 的对账缺口区块"""
+def read_round(tasks_text: str) -> int:
+    """已落盘的最大轮次（无缺口区时为 0）"""
+    rounds = [int(m.group(1)) for m in ROUND_RE.finditer(tasks_text)]
+    meta = META_RE.search(tasks_text)
+    if meta:
+        rounds.append(int(meta.group(1)))
+    return max(rounds) if rounds else 0
+
+
+def read_cumulative(tasks_text: str) -> int:
+    """缺口累计条数（优先读元信息，缺失时按已登记的 fix 条目数）"""
+    meta = META_RE.search(tasks_text)
+    if meta:
+        return int(meta.group(2))
+    return len(re.findall(r'^- \[ \] (?:T-\d+-fix|SPEC-fix) ', tasks_text, re.M))
+
+
+def write_meta(tasks_path: Path, round_num: int, cumulative: int) -> None:
+    """把轮次/累计写进缺口区元信息（不新增可见内容，幂等）"""
     text = tasks_path.read_text(encoding='utf-8')
+    meta = f'<!-- converge: round={round_num} cumulative={cumulative} -->'
+    if META_RE.search(text):
+        text = META_RE.sub(meta, text, count=1)
+    elif GAP_SECTION_HEADER in text:
+        text = text.replace(GAP_SECTION_HEADER, GAP_SECTION_HEADER + '\n' + meta, 1)
+    else:
+        text = text.rstrip() + f'\n\n{GAP_SECTION_HEADER}\n{meta}\n'
+    tasks_path.write_text(text, encoding='utf-8')
+
+
+def gap_key(g: dict) -> tuple:
+    """同一 (task, anchor) 的多重问题合并为一条；无锚点的按类型+说明区分"""
+    task = g.get('task', '-')
+    anchor = g.get('anchor') or '-'
+    if anchor != '-':
+        return (task, anchor, '', '')
+    return (task, anchor, g['type'], g['msg'])
+
+
+def append_gaps(tasks_path: Path, gaps: list[dict], round_num: int) -> int:
+    """把缺口追加到 tasks.md「对账缺口」区（按 task+anchor 去重），返回新增条数"""
+    text = tasks_path.read_text(encoding='utf-8')
+    existing = [(m.group(1), m.group(2), m.group(3), m.group(4) or '')
+                for m in GAP_SIG_RE.finditer(text)]
+    seen_anchor = {(t, a) for t, a, _, _ in existing if a != '-'}
+    seen_other = {(t, ty, note) for t, a, ty, note in existing if a == '-'}
     today = datetime.now().strftime('%Y-%m-%d')
 
-    gap_lines = [f'\n### round {round_num} · {today}\n']
+    lines, added = [], 0
     for g in gaps:
-        if g['type'] in ('anchor_missing', 'checked_with_missing'):
-            gap_lines.append(f'- [ ] {g["task"]}-fix 补 {g.get("anchor", "")} 实现（converge r{round_num}）')
-            gap_lines.append(f'  来源: converge r{round_num} | 关联: {g["task"]}')
-            gap_lines.append(f'  验收锚点: ⚠️ MISSING → 待补')
-            gap_lines.append('')
+        task = g.get('task', '-')
+        anchor = g.get('anchor') or '-'
+        gtype = g['type']
+        note = g['msg']
+        if anchor != '-':
+            if (task, anchor) in seen_anchor:
+                continue
+            seen_anchor.add((task, anchor))
+        else:
+            if (task, gtype, note) in seen_other:
+                continue
+            seen_other.add((task, gtype, note))
+        added += 1
+        label = GAP_TYPE_LABEL.get(gtype, gtype)
+        item = f'T-{task[2:]}-fix' if task.startswith('T-') else 'SPEC-fix'
+        title = f'补 {anchor}' if anchor != '-' else label
+        suffix = f' | 备注: {note}' if anchor == '-' else ''
+        lines.append(f'- [ ] {item} {title}（converge r{round_num}）')
+        lines.append(f'  来源: converge r{round_num} | 关联: {task} | 锚点: {anchor} | 类型: {gtype}{suffix}')
+        lines.append(f'  说明: {label}｜{note}')
+        lines.append('  验收锚点: ⚠️ MISSING → 待补')
+        lines.append('')
+    if not added:
+        return 0
 
-    gap_block = '\n'.join(gap_lines)
-
+    block = f'\n### round {round_num} · {today}\n\n' + '\n'.join(lines)
     if GAP_SECTION_HEADER in text:
-        # 追加到已有区块末尾
-        text = text.rstrip() + '\n' + gap_block
+        text = text.rstrip() + '\n' + block
     else:
-        # 新建区块
-        text = text.rstrip() + '\n\n' + GAP_SECTION_HEADER + '\n' + gap_block
-
+        text = text.rstrip() + '\n\n' + GAP_SECTION_HEADER + '\n' + block
     tasks_path.write_text(text, encoding='utf-8')
+    return added
 
 
 # ─── 主逻辑 ─────────────────────────────────────────────────────
@@ -323,52 +405,78 @@ def run_converge(spec_dir_str: str, task_filter: str = None, output_json: bool =
     # 四层检查
     l1 = check_l1(tasks)
     l2 = check_l2(tasks, spec_dir)
-    l3 = check_l3(tasks, req_text)
+    # 单任务模式不做全局 R 覆盖检查（否则只跑一个 T 时其余 R 必然"未覆盖"）
+    l3 = check_l3(tasks, '' if task_filter else req_text)
     l4 = check_l4(tasks, spec_dir)
 
     all_issues = l1 + l2 + l3 + l4
-    missing_count = sum(1 for i in all_issues if i['type'] in ('anchor_missing', 'checked_with_missing'))
+
+    # 同一 (task, anchor) 的重复问题合并为一条缺口（MISSING 不再双计）
+    uniq: dict[tuple, dict] = {}
+    for issue in all_issues:
+        uniq.setdefault(gap_key(issue), issue)
+    gaps = list(uniq.values())
+
+    current_round = read_round(tasks_text)
+    cumulative = read_cumulative(tasks_text)
 
     result = {
         'spec': str(spec_dir),
         'timestamp': datetime.now().isoformat(),
         'l1': {'pass': len(l1) == 0, 'issues': len(l1)},
-        'l2': {'pass': len(l2) == 0, 'issues': len(l2), 'missing': missing_count},
+        'l2': {'pass': len(l2) == 0, 'issues': len(l2),
+               'missing': sum(1 for i in l2 if i['type'] == 'anchor_missing')},
         'l3': {'pass': len(l3) == 0, 'issues': len(l3)},
         'l4': {'pass': len(l4) == 0, 'issues': len(l4)},
         'total_issues': len(all_issues),
+        'unique_gaps': len(gaps),
+        'round': current_round,
+        'cumulative': cumulative,
+        'appended': 0,
+        'blocked': False,
         'converged': len(all_issues) == 0,
         'details': all_issues,
     }
 
+    appended = 0
+    if not result['converged']:
+        next_round = current_round + 1
+        result['blocked'] = next_round > max_rounds
+        if result['blocked']:
+            if not output_json:
+                print(f'结论: BLOCKED（已超过 {max_rounds} 轮上限，剩余缺口 {len(gaps)} 条，退出码 2）'
+                      f'→ 停住报告，等用户裁决')
+            return 2
+        if not output_json:
+            appended = append_gaps(tasks_path, gaps, next_round)
+            result['appended'] = appended
+            result['round'] = next_round
+            result['cumulative'] = cumulative + appended
+            write_meta(tasks_path, next_round, result['cumulative'])
+
     if output_json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
-        # 人类可读输出
         print(f'converge {"task " + task_filter if task_filter else "full"} · {spec_dir}')
         print('━' * 50)
         print(f'L1 结构完整性    {"✓" if result["l1"]["pass"] else "✗"} {result["l1"]["issues"]} 问题')
-        print(f'L2 锚点可达性    {"✓" if result["l2"]["pass"] else "✗"} {result["l2"]["issues"]} 问题（MISSING {missing_count}）')
+        print(f'L2 锚点可达性    {"✓" if result["l2"]["pass"] else "✗"} {result["l2"]["issues"]} 问题（MISSING {result["l2"]["missing"]}）')
         print(f'L3 验收覆盖度    {"✓" if result["l3"]["pass"] else "✗"} {result["l3"]["issues"]} 问题')
         print(f'L4 一致性        {"✓" if result["l4"]["pass"] else "✗"} {result["l4"]["issues"]} 问题')
         print()
 
         if all_issues:
-            print(f'缺口 {len(all_issues)} 条:')
-            for i in all_issues:
+            print(f'缺口 {len(gaps)} 条（去重后，原始 {len(all_issues)} 条）:')
+            for i in gaps:
                 print(f'  [{i["task"]}] {i["type"]}: {i["msg"]}')
             print()
 
         if result['converged']:
+            stamp = datetime.now().strftime('%Y-%m-%d %H:%M')
             print('结论: Converged（退出码 0）→ 允许生成 completion.md 并进入收尾')
+            print(f'> converge: Converged @ {stamp} | 轮次: {result["round"]} | 缺口累计: {result["cumulative"]}')
         else:
-            print(f'结论: Tasks appended: {missing_count}（退出码 1）→ 处理缺口后重跑')
-
-    # 追加缺口到 tasks.md
-    if missing_count > 0 and not output_json:
-        append_gaps(tasks_path, [i for i in all_issues if i['type'] in ('anchor_missing', 'checked_with_missing')], 1)
-        print(f'  → 已追加 {missing_count} 条缺口至 tasks.md 「{GAP_SECTION_HEADER}」')
-
+            print(f'结论: Tasks appended: {appended}（退出码 1）→ 处理缺口后重跑')
     return 0 if result['converged'] else 1
 
 
@@ -381,6 +489,10 @@ def main():
     spec_dir = sys.argv[2]
     task_filter = None
     output_json = False
+    max_rounds = 3
+    for idx, arg in enumerate(sys.argv):
+        if arg == '--max-rounds' and idx + 1 < len(sys.argv):
+            max_rounds = int(sys.argv[idx + 1])
 
     if mode == 'task':
         if len(sys.argv) < 4:
@@ -396,7 +508,7 @@ def main():
         print(f'ERROR: unknown mode "{mode}", use "full" or "task"', file=sys.stderr)
         sys.exit(2)
 
-    exit_code = run_converge(spec_dir, task_filter, output_json)
+    exit_code = run_converge(spec_dir, task_filter, output_json, max_rounds)
     sys.exit(exit_code)
 
 

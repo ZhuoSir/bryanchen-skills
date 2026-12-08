@@ -61,11 +61,17 @@ description: "四阶段规格开发流程编排器：Specify（EARS 需求定义
 11. **converge 对账门（收尾前强制；声称完成 ≠ 真正完成）**：
     全部 T 勾完后、生成 completion.md 前，**必跑** `python3 <本skill目录>/scripts/converge_check.py full specs/<目录>`。
     - **退出码 0（Converged）** → 才允许进收尾四件事、生成 completion.md。
-    - **退出码 1（Tasks appended）** → converge 已将缺口追加到 tasks.md「对账缺口」区；
+    - **退出码 1（Tasks appended）** → converge 已把缺口追加到 tasks.md「对账缺口」区
+      （按 task+锚点去重，重复跑不会重复追加；每条带 `类型:` 与 `说明:`，照着修即可）；
       处理缺口后重跑，循环直到 Converged 或触发硬中断点（同铁律 10 的七条）。
+    - **退出码 2（BLOCKED）** → 已超过轮次上限（默认 3 轮，`--max-rounds N` 可调）；
+      **停住报告等用户裁决**，不得绕过、不得手改 completion.md 充数。
     - **completion.md 头部必须有 converge 报告行**：
       `> converge: Converged @ <YYYY-MM-DD HH:MM> | 轮次: <N> | 缺口累计: <M>`；
+      该行由脚本在 Converged 时**直接输出**，原样粘贴即可——轮次/累计取自 tasks.md 元信息
+      `<!-- converge: round=N cumulative=M -->`，**禁止自行编造**；
       无此行或 converge 非 Converged → completion.md **不合格**，合并条件不满足。
+    - 锚点写法三种都支持：`文件:L10-20`、2 空格或 4 空格缩进、行内 `A-01: 文件:L10-20`。
     - **前置数据结构**：tasks.md 每个 T 必须有「验收锚点」字段（§4），无锚点 = 确认③不放行。
     - converge 查「有没有」（锚点可达、覆盖完整、勾选与 commit 一致），人查「对不对」；两者互补不互斥。
     - 教训来源：AI 相机项目 T-13 标 `[x]` 但 5/7 插件 API 未实现，spec 定义了但代码没做——
