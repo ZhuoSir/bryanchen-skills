@@ -242,7 +242,8 @@ def check_l4(tasks: list[dict], spec_dir: Path) -> list[dict]:
     project_root = spec_dir.parent.parent
     try:
         result = subprocess.run(
-            ['git', 'log', '--oneline', '--all', '--grep=Task:'],
+            # 必须取消息体：--oneline 只输出标题，footer 里的 Task: T-xx 永远匹配不到（L-27）
+            ['git', 'log', '--all', '--grep=Task:', '--format=%h%n%B'],
             capture_output=True, text=True, timeout=10,
             cwd=str(project_root)
         )

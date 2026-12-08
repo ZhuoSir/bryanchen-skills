@@ -290,6 +290,32 @@ def case_checked_without_commit():
         assert_in('类型: checked_no_commit', (spec / 'tasks.md').read_text(encoding='utf-8'), '应落盘')
 
 
+def case_all_checked_committed():
+    """勾选的 T 都有 Task: footer 的 commit 时，L4 必须放行（回归 L-27：--oneline 读不到 footer）"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        code_file(root)
+        make_spec(root, 's', (
+            '- [x] T-01 实现\n'
+            '  关联: R-01\n'
+            '  依赖: 无\n'
+            '  验证方式: 单测\n'
+            '  验收标准:\n'
+            '    - [A-01] 返回 401\n'
+            '  验收锚点:\n'
+            '    A-01: src/auth.py:L5-6\n'
+        ), requirements='> 版本: v0.1.0\n\n## 需求条款\n\n### R-01 登录\n')
+        if subprocess.run(['git', 'init', '-q', str(root)]).returncode != 0:
+            return
+        subprocess.run(['git', 'add', '-A'], cwd=str(root), check=True)
+        subprocess.run(['git', '-c', 'user.email=t@t', '-c', 'user.name=t',
+                        'commit', '-qm', 'feat: T-01\n\nSpec: specs/s\nTask: T-01'],
+                       cwd=str(root), check=True)
+        code, out = run(['full', 'specs/s'], root)
+        assert_eq(code, 0, 'commit 齐全时 L4 应放行（--oneline 读不到 footer 会误报）')
+        assert_in('L4 一致性        ✓', out, '输出')
+
+
 CASES = [
     ('模板标准写法', case_template),
     ('2 空格缩进', case_two_space_indent),
@@ -304,6 +330,7 @@ CASES = [
     ('--json 不改写', case_json_no_write),
     ('单任务模式', case_task_mode),
     ('勾选无 commit', case_checked_without_commit),
+    ('勾选且 commit 齐全（L-27 回归）', case_all_checked_committed),
 ]
 
 

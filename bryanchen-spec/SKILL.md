@@ -76,6 +76,21 @@ description: "四阶段规格开发流程编排器：Specify（EARS 需求定义
     - converge 查「有没有」（锚点可达、覆盖完整、勾选与 commit 一致），人查「对不对」；两者互补不互斥。
     - 教训来源：AI 相机项目 T-13 标 `[x]` 但 5/7 插件 API 未实现，spec 定义了但代码没做——
       根因是验收标准为自然语言、无可执行校验；本条 + 验收锚点字段即堵口。
+12. **台账一致性门（立项即落账；合并/发版前强制；账实相符）**：
+    台账 = `specs/_project/{version,bugs,backlog,lessons}.md` + `releases/vX.Y.Z/MILESTONE.md`。
+    **必跑**：`python3 <本skill目录>/scripts/ledger_check.py --repo <项目根>`。
+    - **四个触发点（缺一不可）**：① Phase 0 挂载决策拍板后、写 requirements 之前（**先落账再写文档**）；
+      ② 确认③ 放行前；③ 合并前（与铁律 11 converge 并列）；④ M3 步骤0 与 M4 落账后。
+    - **退出码 0** → 放行；**1** → 有缺口，照每条 `→` 提示补账后重跑；**2** → 台账缺失，先 `init`。
+    - 脚本**只读不改**，补账是要执行的**动作**：`spec_unmounted` 补 MILESTONE 需求行、
+      `mount_unrecorded` 补 spec 的「挂载: vX.Y.Z」行、`count_mismatch` 改 version.md「已挂: N 需求」、
+      `stale_status` 翻 MILESTONE 状态列、`dead_row` 删行或修路径。
+    - **红线**：不得为了让检查变绿而删 spec 目录/改名/造空行；账实不符且原因不明 → 报用户裁决。
+    - 检查五项：A 挂载覆盖（每个 spec 都必须在本版 MILESTONE 有行）、B 死行、C 已挂计数、
+      D 挂载版本一致、E 状态滞后（已 Converged 却仍挂「施工中」）。
+    - 教训来源：addon-kit 立项时定了挂 v1.0.0，只在 spec changelog 记了一行，
+      MILESTONE/version.md 均未落账，直到用户追问「台账给我看」才暴露（L-30）；
+      此前更已有 4 个 spec 是「M3 审计补录：原表漏挂」——本条即把人工审计变成机械闸。
 
 ## 1. 触发与初始化（Phase 0）
 
@@ -296,7 +311,7 @@ specs/{YYYYMMDD}_{功能名}/
 4. **挂接一致性核对**：版本已在 §1 步骤 3 的启动问询时定——此处只核对不提问：
    所挂版本的 MILESTONE.md 需求表确有本 spec 行且状态与实际一致；completion.md 若有
    「延期→vX.Y.Z」项，同步在该版 MILESTONE 表加行/备注（含未勾任务去向）；
-   发现改挂未同步台账的，当场补。
+   发现改挂未同步台账的，当场补；**补完跑铁律 12 的 `ledger_check.py`，退出码 0 才算收尾完成**。
 
 **发版时**：走里程碑流程（§9），项目根 CHANGELOG.md 条目从 MILESTONE.md 升级项表生成。
 
@@ -344,16 +359,18 @@ specs/{YYYYMMDD}_{功能名}/
 ```
 M0 立项   「新建里程碑 vX.Y.Z」 → releases/vX.Y.Z/ + MILESTONE.md
 M1 挂接   启动版本问句拍板即挂（§1.3）；补挂/转挂口令同构。一个 spec 只属一个版本；
+          **拍板后立即落账并跑 `ledger_check.py`（铁律 12），账不绿不得开写 requirements**；
           台账表可能被漏记，**事实源 = 本版提交 Spec: footer + spec 目录「挂载:」行**（M3 步骤0 对账）
 M2 冻结   「冻结 vX.Y.Z」 → 前置检查（所有 spec 已合并、任务全勾、证据齐）；
           冻结后新需求默认进下一版本，挤入需用户明确同意
-M3 汇总   「汇总 vX.Y.Z」 → **步骤0 spec挂接对账（防漏挂，账不平不前进）**
+M3 汇总   「汇总 vX.Y.Z」 → **步骤0 spec挂接对账（防漏挂，账不平不前进）**：
+          先跑 `ledger_check.py --repo <项目根>`，退出码非 0 不得进入后续步骤
           → 收集各 spec 的 artifacts.md（git log 交叉核对防漏）
           → SQL 合并重排编号（Flyway 风格 V<版本>_<序号>__<描述>.sql + rollback 配对）
           → config/changes.md → RELEASE-NOTES.md（升级项从 R 条款聚合）
           → UPGRADE.md（部署顺序/SQL 顺序/配置/验证/回滚）
 M4 发布   「发版 vX.Y.Z」 → 自动审计基线全绿 → checklist 真演练 → **落账批处理（MILESTONE
-          翻终态/bugs 翻已发布/CHANGELOG）→ 四步核验（逐条 grep 回验+审计复跑+工作树干净）
+          翻终态/bugs 翻已发布/CHANGELOG）→ 四步核验（逐条 grep 回验+审计复跑+`ledger_check.py` 0+工作树干净）
           → 才打 tag（账先 tag 后，tag 后修账=事故上账）→ 问合 main（diff 为空验证）→ 问 push（远端复核）**
 ```
 
