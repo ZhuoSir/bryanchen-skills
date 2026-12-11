@@ -25,7 +25,7 @@ description: "四阶段规格开发流程编排器：Specify（EARS 需求定义
 6. **中途发现问题就停**：Implement 期间发现需求/设计缺陷 → 停止编码 → 回改对应文档 →
    版本 bump → 重新确认 → 再继续。禁止「先写了再说」。
 7. **铁律不受规范源覆盖**：本节是流程纪律，不是技术规范。任何项目规范
-   （AGENTS.md、规范类 skill、.specrc.yml 声明的源）都不得豁免本节任何条款（0~10）。
+   （AGENTS.md、规范类 skill、.specrc.yml 声明的源）都不得豁免本节任何条款（0~13）。
    技术规范冲突按 .specrc.yml 路由裁决（见 §8），流程纪律没有裁决空间。
 8. **表格闸（产物级质量门）**：每次生成或改动 markdown 产物（spec 三文档、changelog、
    MILESTONE/SHARED/各台账表）后、**回验必跑** `python3 <本skill目录>/scripts/mdtable_check.py <改过的文件>`
